@@ -6,6 +6,16 @@ export interface TemplateGenerator {
 	getDescription(): string;
 }
 
+/** Escape a value for use in HTML text or a quoted attribute. */
+export function escapeHtml(value: string): string {
+	return value
+		.replace(/&/g, '&amp;')
+		.replace(/</g, '&lt;')
+		.replace(/>/g, '&gt;')
+		.replace(/"/g, '&quot;')
+		.replace(/'/g, '&#39;');
+}
+
 export interface RandomDataContext {
 	companyName?: string;
 	companyDomain?: string;
@@ -86,7 +96,8 @@ export abstract class BaseTemplateGenerator implements TemplateGenerator {
 		for (const [key, value] of Object.entries(this.variables)) {
 			// eslint-disable-next-line security/detect-non-literal-regexp -- keys are the generator's own variable names, not request data
 			const placeholder = new RegExp(`\\{\\{${key}\\}\\}`, 'g');
-			content = content.replace(placeholder, String(value));
+			// A replacer function, so `$&`, `$'` etc. in request-derived values are not expanded
+			content = content.replace(placeholder, () => String(value));
 		}
 
 		return content;

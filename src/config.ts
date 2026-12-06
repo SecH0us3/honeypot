@@ -42,6 +42,13 @@ export interface HoneypotRule {
 	pattern: string;
 	generatorClass: new (context?: RandomDataContext) => TemplateGenerator;
 	description: string;
+	/**
+	 * Whether a hit adds the client IP to the block list (default true).
+	 * Off for paths that well-behaved crawlers and tools fetch on their own
+	 * (robots.txt, sitemap.xml, security.txt): blocking them would block
+	 * search engines across the whole zone.
+	 */
+	blockIp?: boolean;
 }
 
 export const HONEYPOT_RULES: HoneypotRule[] = [
@@ -266,16 +273,19 @@ export const HONEYPOT_RULES: HoneypotRule[] = [
 		pattern: '^/\\.well-known/(security\\.txt|brave-rewards-verification\\.txt)$',
 		generatorClass: SecurityTxtGenerator,
 		description: 'Security and verification files',
+		blockIp: false,
 	},
 	{
 		pattern: '^/robots\\.txt$',
 		generatorClass: RobotsTxtGenerator,
 		description: 'Robots.txt file',
+		blockIp: false,
 	},
 	{
 		pattern: '^/sitemap\\.xml$',
 		generatorClass: BackupFileGenerator,
 		description: 'Sitemap XML',
+		blockIp: false,
 	},
 
 	// 10. Modern Tech (AI, Remote Access, etc.)
@@ -298,6 +308,14 @@ export const HONEYPOT_RULES: HoneypotRule[] = [
 	},
 ];
 
+/**
+ * The client IP as Cloudflare saw it. X-Forwarded-For is not used: the client
+ * controls it, so trusting it would let anyone get an arbitrary IP blocked.
+ */
+export function getClientIp(request: Request): string | null {
+	return request.headers.get('CF-Connecting-IP');
+}
+
 // Helper function to create generator with context
 export function createGenerator(
 	generatorClass: new (context?: RandomDataContext) => TemplateGenerator,
@@ -309,7 +327,7 @@ export function createGenerator(
 		companyDomain: env?.COMPANY_DOMAIN,
 		adminEmail: env?.ADMIN_EMAIL,
 		userAgent: request.headers.get('User-Agent') || undefined,
-		clientIp: request.headers.get('CF-Connecting-IP') || request.headers.get('X-Forwarded-For') || undefined,
+		clientIp: getClientIp(request) || undefined,
 		timestamp: new Date(),
 		timezone: env?.TIMEZONE || 'UTC',
 		locale: env?.LOCALE || 'en_US',

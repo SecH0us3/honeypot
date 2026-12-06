@@ -29,6 +29,7 @@ export class ScannerDetector {
 	private static readonly SCANNER_PATTERNS = [
 		// Modern web scanners and fuzzers
 		/ffuf/i,
+		/fuzz faster u fool/i, // ffuf's default User-Agent
 		/feroxbuster/i,
 		/gobuster/i,
 		/dirb/i,
@@ -243,13 +244,11 @@ export class ScannerDetector {
 		/blockchain.*scanner/i,
 		/web3.*scanner/i,
 
-		// Version patterns that indicate tools
-		/\/\d+\.\d+/,
-		/v\d+\.\d+/,
-		/version.*\d+/i,
+		// Note: no generic version patterns such as /\/\d+\.\d+/ or /version.*\d+/ here.
+		// Every browser User-Agent ("Mozilla/5.0 ... Version/17.0 Safari/604.1") matches them,
+		// which made every visitor of any unknown path a "scanner" and got them blocked.
 
-		// Empty or minimal User-Agents (suspicious)
-		/^$/,
+		// Minimal User-Agents (suspicious); an empty one is rejected in isScannerUserAgent
 		/^-$/,
 		/^null$/i,
 		/^undefined$/i,
@@ -480,21 +479,9 @@ export class EnhancedScannerResponseGenerator extends BaseTemplateGenerator {
 	}
 
 	generate(): string {
-		// Add enhanced scanner detection metadata as HTML comment for logging
-		const scannerType = ScannerDetector.getScannerType(this.context.userAgent || '');
-		const sophistication = ScannerDetector.getScannerSophistication(this.context.userAgent || '');
-
-		const metadata = `<!-- Scanner detected: ${this.context.userAgent} | Type: ${scannerType} | Sophistication: ${sophistication} | Score: ${this.scannerScore} | IP: ${this.context.clientIp} | Time: ${this.context.timestamp?.toISOString()} -->
-`;
-
-		const content = this.selectedGenerator.generate();
-
-		// Only add metadata to HTML responses
-		if (this.selectedGenerator.getContentType().includes('text/html')) {
-			return metadata + content;
-		}
-
-		return content;
+		// No detection metadata in the body: a "Scanner detected" marker would tell the
+		// attacker they are talking to a honeypot (and reflected their User-Agent unescaped).
+		return this.selectedGenerator.generate();
 	}
 
 	getContentType(): string {

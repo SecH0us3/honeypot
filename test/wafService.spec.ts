@@ -44,6 +44,20 @@ describe('wafService', () => {
         });
     });
 
+    describe('addIpToList input checks', () => {
+        it('should skip values that are not IP addresses', async () => {
+            await addIpToList('unknown', 'Reason', env);
+            expect(fetchMock).not.toHaveBeenCalled();
+        });
+
+        it('should not call the API twice for the same IP within the cache TTL', async () => {
+            fetchMock.mockResolvedValue({ json: async () => ({ success: true, result: {} }) });
+            await addIpToList('9.9.9.9', 'Reason', env);
+            await addIpToList('9.9.9.9', 'Reason', env);
+            expect(fetchMock).toHaveBeenCalledTimes(1);
+        });
+    });
+
     describe('cleanupOldIps', () => {
         it('should delete IPs older than 3 hours', async () => {
             const now = new Date();
@@ -55,8 +69,8 @@ describe('wafService', () => {
                 json: async () => ({
                     success: true,
                     result: [
-                        { id: 'id-old', ip: '1.1.1.1', created_on: fourHoursAgo },
-                        { id: 'id-new', ip: '2.2.2.2', created_on: oneHourAgo },
+                        { id: 'id-old', ip: '1.1.1.1', created_on: fourHoursAgo, comment: '[x] - Added by Honeypot' },
+                        { id: 'id-new', ip: '2.2.2.2', created_on: oneHourAgo, comment: '[x] - Added by Honeypot' },
                     ],
                 }),
             });
@@ -85,7 +99,7 @@ describe('wafService', () => {
                 json: async () => ({
                     success: true,
                     result: [
-                        { id: 'id-new', ip: '2.2.2.2', created_on: oneHourAgo },
+                        { id: 'id-new', ip: '2.2.2.2', created_on: oneHourAgo, comment: '[x] - Added by Honeypot' },
                     ],
                 }),
             });
@@ -93,6 +107,38 @@ describe('wafService', () => {
             await cleanupOldIps(env);
 
             expect(fetchMock).toHaveBeenCalledTimes(1);
+        });
+        it('should keep items it did not add and follow pagination cursors', async () => {
+            const fourHoursAgo = new Date(Date.now() - 4 * 60 * 60 * 1000).toISOString();
+
+            fetchMock.mockResolvedValueOnce({
+                json: async () => ({
+                    success: true,
+                    result: [
+                        { id: 'id-manual', ip: '3.3.3.3', created_on: fourHoursAgo, comment: 'office VPN' },
+                        { id: 'id-page1', ip: '4.4.4.4', created_on: fourHoursAgo, comment: '[x] - Added by Honeypot' },
+                    ],
+                    result_info: { cursors: { after: 'next-page' } },
+                }),
+            });
+            fetchMock.mockResolvedValueOnce({
+                json: async () => ({
+                    success: true,
+                    result: [{ id: 'id-page2', ip: '5.5.5.5', created_on: fourHoursAgo, comment: '[x] - Added by Honeypot' }],
+                    result_info: { cursors: {} },
+                }),
+            });
+            fetchMock.mockResolvedValueOnce({
+                json: async () => ({ success: true, result: {} }),
+            });
+
+            await cleanupOldIps(env);
+
+            expect(fetchMock).toHaveBeenCalledTimes(3);
+            expect(fetchMock.mock.calls[0][0]).toContain('per_page=500');
+            expect(fetchMock.mock.calls[1][0]).toContain('cursor=next-page');
+            const body = JSON.parse(fetchMock.mock.calls[2][1].body);
+            expect(body.items.map((i: { id: string }) => i.id)).toEqual(['id-page1', 'id-page2']);
         });
     });
 });
