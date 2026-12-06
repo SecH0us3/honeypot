@@ -3,7 +3,8 @@
  * Designed to deceive attackers by serving fake content for common attack vectors
  */
 
-import { HONEYPOT_RULES, createGenerator, matchRule, HoneypotRule } from './config';
+import { createGenerator, getClientIp, matchRule } from './config';
+import { escapeHtml } from './templateGenerators/types';
 import { addIpToList, cleanupOldIps } from './wafService';
 import { handleInstallRequest } from './install';
 
@@ -72,7 +73,7 @@ export default {
 
 		// Handle POST requests with random errors
 		if (method === 'POST') {
-			return await generateRandomErrorResponse(request, env);
+			return generateRandomErrorResponse(request, env, ctx);
 		}
 
 		// Check if the request matches any honeypot patterns
@@ -81,31 +82,33 @@ export default {
 
 		if (matchedRule) {
 			// Log the suspicious request
-			const clientIp = request.headers.get('CF-Connecting-IP') || request.headers.get('X-Forwarded-For') || 'unknown';
+			const clientIp = getClientIp(request) || 'unknown';
 			const timestamp = new Date().toISOString();
 
 			console.log(`Honeypot triggered: ${path} from ${clientIp} - ${matchedRule.description}`);
 			console.log(`User Agent: ${userAgent}`);
 			console.log(`Timestamp: ${timestamp}`);
 
-			// Send webhook notification if configured
+			// Send webhook notification if configured (in the background: a slow
+			// webhook must not delay the response or make it stand out by timing)
 			if (env?.WEBHOOK_URL) {
-				try {
-					await sendWebhookNotification(env.WEBHOOK_URL, {
+				ctx.waitUntil(
+					sendWebhookNotification(env.WEBHOOK_URL, {
 						path,
 						clientIp,
 						userAgent,
 						timestamp,
 						description: matchedRule.description,
 						country: request.headers.get('CF-IPCountry') || 'unknown',
-					});
-				} catch (error) {
-					console.error('Webhook notification failed:', error);
-				}
+					}),
+				);
 			}
 
-			// Add IP to Cloudflare List (async)
-			ctx.waitUntil(addIpToList(clientIp, matchedRule.description, env));
+			// Add IP to Cloudflare List (async). Skipped when the IP is unknown, for
+			// rules that crawlers trigger legitimately, and for Cloudflare-verified bots.
+			if (clientIp !== 'unknown' && matchedRule.blockIp !== false && !isVerifiedBot(request)) {
+				ctx.waitUntil(addIpToList(clientIp, matchedRule.description, env));
+			}
 
 			// Check configured behavior mode
 			let behaviorMode = 'fake_data';
@@ -128,8 +131,8 @@ export default {
 				const contentType = generator.getContentType();
 
 				// Add configurable delays to make responses more realistic
-				const minDelay = getEnvNumber(env, 'MIN_RESPONSE_DELAY', 100);
-				const maxDelay = getEnvNumber(env, 'MAX_RESPONSE_DELAY', 600);
+				const minDelay = Math.max(0, getEnvNumber(env, 'MIN_RESPONSE_DELAY', 100));
+				const maxDelay = Math.max(minDelay, getEnvNumber(env, 'MAX_RESPONSE_DELAY', 600));
 				const delay = Math.floor(Math.random() * (maxDelay - minDelay)) + minDelay;
 				await new Promise((resolve) => setTimeout(resolve, delay));
 
@@ -183,7 +186,7 @@ export default {
 
 		// Log non-honeypot requests if verbose logging is enabled
 		if (getEnvBool(env, 'VERBOSE_LOGGING', false)) {
-			const clientIp = request.headers.get('CF-Connecting-IP') || request.headers.get('X-Forwarded-For') || 'unknown';
+			const clientIp = getClientIp(request) || 'unknown';
 			console.log(`Non-honeypot request: ${path} from ${clientIp}`);
 		}
 
@@ -196,10 +199,20 @@ export default {
 } satisfies ExportedHandler<Env>;
 
 /**
- * Send webhook notification for honeypot triggers
+ * Whether Cloudflare identified the request as a verified bot (search engines etc.).
+ * The field is only present with Bot Management; without it this is always false.
+ */
+function isVerifiedBot(request: Request): boolean {
+	const cf = request.cf as { botManagement?: { verifiedBot?: boolean } } | undefined;
+	return cf?.botManagement?.verifiedBot === true;
+}
+
+/**
+ * Send webhook notification for honeypot triggers. Never throws.
  */
 async function sendWebhookNotification(webhookUrl: string, data: any): Promise<void> {
-	await fetch(webhookUrl, {
+	try {
+		const response = await fetch(webhookUrl, {
 		method: 'POST',
 		headers: {
 			'Content-Type': 'application/json',
@@ -210,7 +223,14 @@ async function sendWebhookNotification(webhookUrl: string, data: any): Promise<v
 			data,
 			timestamp: new Date().toISOString(),
 		}),
-	});
+			signal: AbortSignal.timeout(5000),
+		});
+		if (!response.ok) {
+			console.error(`Webhook notification failed: HTTP ${response.status}`);
+		}
+	} catch (error) {
+		console.error('Webhook notification failed:', error);
+	}
 }
 
 /**
@@ -224,7 +244,7 @@ function generateNotFoundResponse(path: string, env?: any): Response {
 <title>404 Not Found</title>
 </head><body>
 <h1>Not Found</h1>
-<p>The requested URL ${path} was not found on this server.</p>
+<p>The requested URL ${escapeHtml(path)} was not found on this server.</p>
 <hr>
 <address>Apache/2.4.41 (Ubuntu) Server at example.com Port 80</address>
 </body></html>`,
@@ -402,7 +422,7 @@ function addRandomFakeSizeHeaders(headers: Record<string, string>, fakeSize: str
 /**
  * Generate random error response for POST requests
  */
-async function generateRandomErrorResponse(request: Request, env?: any): Promise<Response> {
+function generateRandomErrorResponse(request: Request, env: any, ctx: ExecutionContext): Response {
 	// Generate random HTTP error status between 400 and 561
 	const errorStatus = Math.floor(Math.random() * (561 - 400 + 1)) + 400;
 
@@ -444,7 +464,7 @@ async function generateRandomErrorResponse(request: Request, env?: any): Promise
 	const randomMessage = errorMessages[Math.floor(Math.random() * errorMessages.length)];
 
 	// Log the POST request attempt
-	const clientIp = request.headers.get('CF-Connecting-IP') || request.headers.get('X-Forwarded-For') || 'unknown';
+	const clientIp = getClientIp(request) || 'unknown';
 	const userAgent = request.headers.get('User-Agent') || 'unknown';
 	const timestamp = new Date().toISOString();
 
@@ -455,8 +475,8 @@ async function generateRandomErrorResponse(request: Request, env?: any): Promise
 
 	// Send webhook notification if configured
 	if (env?.WEBHOOK_URL) {
-		try {
-			await sendWebhookNotification(env.WEBHOOK_URL, {
+		ctx.waitUntil(
+			sendWebhookNotification(env.WEBHOOK_URL, {
 				path: new URL(request.url).pathname,
 				clientIp,
 				userAgent,
@@ -466,10 +486,8 @@ async function generateRandomErrorResponse(request: Request, env?: any): Promise
 				method: 'POST',
 				errorStatus,
 				errorMessage: randomMessage,
-			});
-		} catch (error) {
-			console.error('Webhook notification failed:', error);
-		}
+			}),
+		);
 	}
 
 	// Choose response format based on content type or Accept header

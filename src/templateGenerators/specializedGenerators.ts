@@ -1,6 +1,6 @@
 // Specialized template generators for specific honeypot scenarios
 
-import { BaseTemplateGenerator, RandomDataContext } from './types';
+import { BaseTemplateGenerator, RandomDataContext, escapeHtml } from './types';
 
 export class PhpInfoGenerator extends BaseTemplateGenerator {
 	protected initializeVariables(): void {
@@ -22,8 +22,9 @@ export class PhpInfoGenerator extends BaseTemplateGenerator {
 			postMaxSize: this.getRandomItem(['8M', '16M', '64M']),
 			sessionSavePath: '/tmp',
 			includePath: '.:/usr/share/php',
-			userAgent: this.context.userAgent || 'Unknown',
-			remoteAddr: this.context.clientIp || '127.0.0.1',
+			// Request-derived values end up in HTML
+			userAgent: escapeHtml(this.context.userAgent || 'Unknown'),
+			remoteAddr: escapeHtml(this.context.clientIp || '127.0.0.1'),
 			timestamp: this.context.timestamp?.toISOString() || new Date().toISOString(),
 		};
 	}
