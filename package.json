@@ -23,14 +23,14 @@
 		"deploy:production": "wrangler deploy --env production"
 	},
 	"devDependencies": {
-		"@cloudflare/vitest-plugin": "1.11.3",
+		"@cloudflare/vitest-plugin": "1.13.2",
 		"eslint": "10.17.0",
 		"eslint-plugin-security": "4.2.1",
 		"license-checker-rseidelsohn": "5.0.1",
 		"typescript": "^5.5.2",
-		"typescript-eslint": "8.76.0",
+		"typescript-eslint": "8.77.0",
 		"vitest": "5.1.2",
-		"wrangler": "4.173.1"
+		"wrangler": "4.177.0"
 	},
 	"overrides": {
 		"cross-spawn": "7.1.1",
