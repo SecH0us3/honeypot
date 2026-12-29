@@ -27,7 +27,7 @@
 		"eslint": "10.17.0",
 		"eslint-plugin-security": "4.2.1",
 		"license-checker-rseidelsohn": "5.0.1",
-		"typescript": "^5.5.2",
+		"typescript": "^7.1.2",
 		"typescript-eslint": "8.76.0",
 		"vitest": "5.1.2",
 		"wrangler": "4.173.1"
